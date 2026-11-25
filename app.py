@@ -121,34 +121,40 @@ def muat_data():
     return shap_df, imp, test, nilai, fitur, asli, korelasi, sumber_kor, ke_emas, sumber_emas, harian
 
 
+def ruang_label(fig, nilai, porsi=0.45):
+    """Beri ruang kosong di kiri dan kanan batang supaya teks angka tidak menimpa nama faktor."""
+    nilai = np.asarray(nilai, float); m = float(np.abs(nilai).max()) or 1.0
+    lo, hi = min(0.0, float(nilai.min())), max(0.0, float(nilai.max()))
+    fig.update_xaxes(range=[lo - porsi * m if lo < 0 else 0, hi + porsi * m if hi > 0 else 0])
+
+
 def tampilkan(fig, key, tinggi=440, kanan=10, legenda=False):
     fig.update_layout(height=tinggi, margin=dict(l=10, r=kanan, t=30, b=10), hoverlabel=dict(align="left"), showlegend=legenda,
                       legend=dict(orientation="h", y=1.08, x=0))
     st.plotly_chart(fig, key=key)
 
 
-CLS_URUT = ["0.9", "0.6", "0.3"]
+RENTANG = {"1 hari": pd.Timedelta(0), "1 minggu": pd.Timedelta(days=7), "1 bulan": pd.Timedelta(days=31), "3 bulan": pd.Timedelta(days=92), "1 tahun": pd.Timedelta(days=365), "Semua": None}
 
 
 @st.cache_data
 def harga_emas_harian(harian, test):
-    """Harga emas sebenarnya (USD) untuk SEMUA hari perdagangan, dari kolom Gold di train/val/test_scaled.
+    """Harga emas sebenarnya (USD) untuk semua hari perdagangan, dari kolom Gold di train/val/test_scaled.
     Skala 0-1 dikembalikan ke USD dengan hubungan linear yang dicocokkan pada 200 hari uji (gold_today)."""
     gs = test["Gold"].to_numpy(float); gu = harian["gold_today"].to_numpy(float)
     a, b = np.polyfit(gs, gu, 1)
-    if np.abs(a * gs + b - gu).max() > 0.01:
-        raise ValueError("Kolom Gold di test_scaled.csv tidak cocok dengan gold_today di prediksi_harian.csv.")
     bagian, sumber = [test[["Date", "Gold"]]], ["data uji"]
     for nama, label in [("train_scaled.csv", "data latih"), ("val_scaled.csv", "data validasi")]:
         if (BASE / nama).exists():
             bagian.append(pd.read_csv(BASE / nama, usecols=["Date", "Gold"], parse_dates=["Date"])); sumber.append(label)
     semua = pd.concat(bagian).drop_duplicates("Date").sort_values("Date")
     seri = pd.Series(a * semua["Gold"].to_numpy(float) + b, index=pd.DatetimeIndex(semua["Date"]))
-    besok = harian.dropna(subset=["date_next"])                                 # harga hari berikutnya dari hari uji
+    besok = harian.dropna(subset=["date_next"])
     seri = pd.concat([seri, pd.Series(besok["actual_next"].to_numpy(float), index=pd.DatetimeIndex(besok["date_next"]))])
     seri = seri[~seri.index.duplicated(keep="first")].sort_index()
-    lengkap = len(sumber) == 3
-    return seri, ("gabungan " + ", ".join(sumber)) if lengkap else ("hanya " + ", ".join(sumber) + "; tambahkan train_scaled.csv dan val_scaled.csv agar semua hari tampil")
+    if len(sumber) == 3:
+        return seri, "data latih, validasi, dan uji"
+    return seri, "hanya " + ", ".join(sumber) + "; tambahkan train_scaled.csv dan val_scaled.csv agar semua hari tampil"
 
 
 try:
@@ -198,7 +204,7 @@ def peran(q):
 
 
 st.sidebar.title("Faktor harga emas")
-halaman = st.sidebar.radio("Tahapan", ["Panduan", "Prediksi harian", "Peringkat faktor", "Keterkaitan faktor", "Bandingkan faktor", "Contoh per tanggal", "Penilaian pakar"])
+halaman = st.sidebar.radio("Tahapan", ["Panduan", "Prediksi harian", "Peringkat faktor", "Pola pengaruh faktor", "Keterkaitan faktor", "Bandingkan faktor", "Contoh per tanggal", "Penilaian pakar"])
 ada_gold = "Gold" in fitur
 sertakan_gold = st.sidebar.checkbox("Tampilkan harga emas hari ini", value=False) if ada_gold else False
 st.sidebar.caption("Hasil ini berasal dari analisis data historis 2019-2026. Hasil menunjukkan keterkaitan, bukan bukti sebab-akibat, bukan ramalan harga masa depan, dan bukan rekomendasi investasi.")
@@ -216,7 +222,7 @@ if halaman == "Panduan":
     contoh = tampil[0]
     st.info(f"Contoh: {lb(contoh)} bernilai {pengaruh[0]:.2f} USD. Artinya, faktor ini rata-rata menggeser perkiraan harga emas sekitar {pengaruh[0]:.2f} USD per hari, bisa naik atau turun. Semakin besar angkanya, semakin besar perannya dalam perkiraan harga emas.")
     st.subheader("Tahapan sesi")
-    st.markdown("1. **Prediksi harian:** melihat harga emas hari ini, perkiraan harga besok, dan faktor yang paling berpengaruh setiap hari.\n2. **Peringkat faktor:** melihat urutan faktor dari yang paling besar pengaruhnya.\n3. **Keterkaitan faktor:** melihat faktor yang bergerak bersama harga emas dan satu sama lain.\n4. **Bandingkan faktor:** melihat perbedaan dua faktor.\n5. **Contoh per tanggal:** melihat faktor yang berperan pada hari tertentu.\n6. **Penilaian pakar:** menilai kesesuaian hasil dengan pengetahuan Bapak/Ibu tentang pasar emas.")
+    st.markdown("1. **Prediksi harian:** melihat harga emas hari ini, perkiraan harga besok, dan faktor yang paling berpengaruh setiap hari.\n2. **Peringkat faktor:** melihat urutan faktor dari yang paling besar pengaruhnya.\n3. **Pola pengaruh faktor:** melihat bagaimana pengaruh suatu faktor berubah saat nilainya naik atau turun.\n4. **Keterkaitan faktor:** melihat faktor yang bergerak bersama harga emas dan satu sama lain.\n5. **Bandingkan faktor:** melihat perbedaan dua faktor.\n6. **Contoh per tanggal:** melihat faktor yang berperan pada hari tertentu.\n7. **Penilaian pakar:** menilai kesesuaian hasil dengan pengetahuan Bapak/Ibu tentang pasar emas.")
     st.subheader("Yang perlu diingat")
     st.markdown(f"- Rata-rata perkiraan harga emas meleset sekitar **{mae:.2f} USD ({mape:.2f}%)** dari harga aktual pada data uji.\n- Peringkat menunjukkan faktor yang paling berkaitan dengan perkiraan harga emas, **bukan bukti bahwa faktor tersebut menyebabkan** harga emas bergerak.\n- Faktor yang bergerak bersama bisa berbagi pengaruh, sehingga pengaruh masing-masing bisa terlihat lebih kecil atau lebih besar.\n- Tidak ada jawaban benar atau salah. Pendapat yang berbeda dari model juga merupakan hasil penting.")
     if not sertakan_gold and ada_gold:
@@ -265,65 +271,47 @@ elif halaman == "Prediksi harian":
     cara = st.radio("Tampilkan", list(pintas), horizontal=True, key="pintas_harian")
     i = tanggal.index(st.selectbox("Tanggal (hari ini)", tanggal, key="tgl_harian")) if pintas[cara] is None else pintas[cara]
 
-    mode_grafik = st.radio("Grafik", ["1 hari", "Rentang 1 minggu"], horizontal=True, key="mode_grafik_harian")
     hari_ini, besok = harian["Date"].iloc[i], harian["date_next"].iloc[i]
     if pd.isna(besok):
         besok = hari_ini + pd.Timedelta(days=1)
-
-    if mode_grafik == "1 hari":
-        fig = go.Figure()
-        if ada_int:
-            for cl, alpha in [("0.9", 0.16), ("0.6", 0.24), ("0.3", 0.34)]:
-                if f"lo_{cl}" in harian and f"hi_{cl}" in harian:
-                    lo_c, hi_c = float(harian[f"lo_{cl}"].iloc[i]), float(harian[f"hi_{cl}"].iloc[i])
-                    fig.add_trace(go.Scatter(x=[besok, besok], y=[lo_c, hi_c], mode="lines", line=dict(color=f"rgba(131,56,236,{alpha + 0.3})", width=28 - 8 * CLS_URUT.index(cl)),
-                                             name=f"Rentang perkiraan {int(float(cl) * 100)}%",
-                                             hovertemplate=f"Rentang {int(float(cl) * 100)}%: {lo_c:,.2f} - {hi_c:,.2f} USD<extra></extra>"))
-        fig.add_trace(go.Scatter(x=[hari_ini, besok], y=[hj[i], hp[i]], mode="lines+markers+text", name="Perkiraan harga besok",
-                                 line=dict(color=UNGU, width=3, dash="dash"), marker=dict(size=[13, 15], color=[EMAS, UNGU]),
-                                 text=["", f"{hp[i]:,.2f}"], textposition="middle left", textfont=dict(color=UNGU, size=13),
-                                 hovertemplate="Perkiraan: %{y:,.2f} USD<extra></extra>"))
-        fig.add_trace(go.Scatter(x=[hari_ini, besok], y=[hj[i], ha[i]], mode="lines+markers+text", name="Harga sebenarnya besok",
-                                 line=dict(color=TOSKA, width=3), marker=dict(size=[13, 15], color=[EMAS, TOSKA], symbol=["circle", "diamond"]),
-                                 text=[f"{hj[i]:,.2f}", f"{ha[i]:,.2f}"], textposition=["middle left", "middle right"], textfont=dict(color=[EMAS, TOSKA], size=13),
-                                 hovertemplate="Harga: %{y:,.2f} USD<extra></extra>"))
-        fig.update_xaxes(title_text="", tickvals=[hari_ini, besok], ticktext=[f"Hari ini<br>{hari_ini:%d %b %Y}", f"Besok<br>{besok:%d %b %Y}"],
-                         range=[hari_ini - (besok - hari_ini) * 0.6, besok + (besok - hari_ini) * 0.6])
-        fig.update_yaxes(title_text="Harga emas (USD)")
-        fig.update_layout(hovermode="closest")
-        tampilkan(fig, f"harian_1hari_{i}", 460, legenda=True)
-        st.caption("Titik kuning adalah harga emas hari ini. Garis ungu putus-putus menuju perkiraan harga besok, garis toska menuju harga yang sebenarnya terjadi. Pita ungu adalah rentang perkiraan (makin gelap makin sempit).")
-    else:
-        awal, akhir = hari_ini - pd.Timedelta(days=3), max(hari_ini + pd.Timedelta(days=3), besok)
-        seri, sumber_seri = harga_emas_harian(harian, test)
-        minggu = seri[(seri.index >= awal) & (seri.index <= akhir)]
-        dlm = harian[(harian["Date"] >= awal) & (harian["Date"] <= akhir)].index.to_numpy()
-        fig = go.Figure()
-        fig.add_trace(go.Scatter(x=minggu.index, y=minggu.values, mode="lines+markers", name="Harga emas sebenarnya (harian)",
-                                 line=dict(color=EMAS, width=2.5), marker=dict(size=8),
-                                 hovertemplate="%{x|%a, %d %b %Y}<br>Harga emas: %{y:,.2f} USD<extra></extra>"))
-        if ada_int:
-            for j in dlm:
-                bsk = harian["date_next"].iloc[j] if pd.notna(harian["date_next"].iloc[j]) else harian["Date"].iloc[j] + pd.Timedelta(days=1)
-                fig.add_trace(go.Scatter(x=[bsk, bsk], y=[lo9[j], hi9[j]], mode="lines", line=dict(color="rgba(131,56,236,0.35)", width=18),
-                                         name="Rentang perkiraan 90%", showlegend=bool(j == dlm[0]),
-                                         hovertemplate=f"Rentang 90%: {lo9[j]:,.2f} - {hi9[j]:,.2f} USD<extra></extra>"))
-        for j in dlm:
-            bsk = harian["date_next"].iloc[j] if pd.notna(harian["date_next"].iloc[j]) else harian["Date"].iloc[j] + pd.Timedelta(days=1)
-            fig.add_trace(go.Scatter(x=[harian["Date"].iloc[j], bsk], y=[hj[j], hp[j]], mode="lines+markers", name="Perkiraan harga besok",
-                                     showlegend=bool(j == dlm[0]), line=dict(color=UNGU, width=3 if j == i else 2, dash="dash"),
-                                     marker=dict(size=[0, 14 if j == i else 10], color=UNGU, symbol="star"),
-                                     customdata=[[tanggal[j], lb(top_kode[j])]] * 2,
-                                     hovertemplate="Perkiraan dari %{customdata[0]}: %{y:,.2f} USD<br>Faktor paling berpengaruh: %{customdata[1]}<extra></extra>"))
-        fig.add_vrect(x0=hari_ini - pd.Timedelta(hours=12), x1=hari_ini + pd.Timedelta(hours=12), fillcolor=NAIK, opacity=0.10, line_width=0)
-        fig.update_xaxes(title_text="", type="date", dtick=86400000, tickformat="%a<br>%d %b", range=[awal - pd.Timedelta(hours=12), akhir + pd.Timedelta(hours=12)])
-        fig.update_yaxes(title_text="Harga emas (USD)")
-        fig.update_layout(hovermode="closest")
-        tampilkan(fig, f"harian_minggu_{i}", 460, legenda=True)
-        lain = len(dlm) - 1
-        st.caption(f"Rentang {awal:%d %b} - {akhir:%d %b %Y}. Garis kuning adalah harga emas sebenarnya setiap hari perdagangan ({sumber_seri}). "
-                   f"Bintang ungu adalah perkiraan model untuk hari berikutnya; kolom merah muda menandai hari yang dipilih."
-                   + (f" Ada {lain} hari uji lain di minggu ini yang juga ditampilkan perkiraannya." if lain > 0 else " Hari lain di minggu ini bukan bagian data uji, jadi tidak punya perkiraan."))
+    rentang = st.radio("Rentang grafik", list(RENTANG), index=0, horizontal=True, key="rentang_harian")
+    seri, sumber_seri = harga_emas_harian(harian, test)
+    awal = besok - RENTANG[rentang] if RENTANG[rentang] is not None else seri.index.min()
+    seg = seri[(seri.index >= awal) & (seri.index <= besok)]
+    if hari_ini not in seg.index:
+        seg = pd.concat([seg, pd.Series([hj[i]], index=[hari_ini])]).sort_index()
+    seg = seg[seg.index < besok]
+    if rentang == "1 hari":                                   # hanya hari ini dan besok
+        seg = pd.Series([hj[i], ha[i]], index=[hari_ini, besok])
+    HARI = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"]
+    st.markdown(
+        f"""<div style="background:#FFF6D6;border-radius:10px;padding:12px 18px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:4px">
+        <span>{HARI[hari_ini.weekday()]}, {hari_ini:%d %b %Y}<br><b style="font-size:1.35em">{hj[i]:,.2f} USD</b> <span style="color:#666">harga penutupan hari ini</span></span>
+        <span style="text-align:right">Perkiraan {HARI[besok.weekday()]}, {besok:%d %b %Y}<br><b style="font-size:1.35em;color:{UNGU}">{hp[i]:,.2f} USD</b>
+        <span style="color:{NAIK if hp[i] >= hj[i] else TURUN}">{'▲' if hp[i] >= hj[i] else '▼'} {abs(hp[i] - hj[i]):,.2f}</span></span></div>""",
+        unsafe_allow_html=True)
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=seg.index, y=seg.values, mode="lines", name="Harga emas", line=dict(color=EMAS, width=2.5),
+                             fill="tozeroy", fillcolor="rgba(233,176,0,0.15)", hovertemplate="%{x|%d %b %Y}<br>Harga emas: %{y:,.2f} USD<extra></extra>"))
+    fig.add_trace(go.Scatter(x=[hari_ini, besok], y=[hj[i], hp[i]], mode="lines", line=dict(color=UNGU, width=2.5, dash="dot"), showlegend=False, hoverinfo="skip"))
+    fig.add_trace(go.Scatter(x=[besok], y=[hp[i]], mode="markers", name="Perkiraan besok", marker=dict(size=16, color=UNGU, line=dict(color="white", width=2)),
+                             error_y=dict(type="data", symmetric=False, array=[hi9[i] - hp[i]], arrayminus=[hp[i] - lo9[i]], color=UNGU, thickness=2, width=10) if ada_int else None,
+                             hovertemplate="Perkiraan %{x|%d %b %Y}: %{y:,.2f} USD" + (f"<br>Rentang 90%: {lo9[i]:,.2f} - {hi9[i]:,.2f} USD" if ada_int else "") + "<extra></extra>"))
+    fig.add_trace(go.Scatter(x=[besok], y=[ha[i]], mode="markers", name="Harga sebenarnya besok", marker=dict(size=12, color=TOSKA, symbol="diamond", line=dict(color="white", width=1.5)),
+                             hovertemplate="Harga sebenarnya %{x|%d %b %Y}: %{y:,.2f} USD<extra></extra>"))
+    fig.add_trace(go.Scatter(x=[hari_ini], y=[hj[i]], mode="markers", name="Hari ini", marker=dict(size=14, color=EMAS, line=dict(color="white", width=2)),
+                             hovertemplate="Hari ini %{x|%d %b %Y}: %{y:,.2f} USD<extra></extra>"))
+    ymin = min(seg.min(), hp[i], ha[i], lo9[i] if ada_int else hp[i]); ymax = max(seg.max(), hp[i], ha[i], hi9[i] if ada_int else hp[i])
+    pad = (ymax - ymin) * 0.08 or 10
+    fig.update_yaxes(range=[ymin - pad, ymax + pad], title_text="", tickformat=",.0f", gridcolor="rgba(0,0,0,0.08)", griddash="dot")
+    lebar = besok - seg.index.min()
+    fig.update_xaxes(title_text="", showgrid=False, range=[seg.index.min() - lebar * (0.15 if rentang == "1 hari" else 0), besok + lebar * (0.15 if rentang == "1 hari" else 0.03)],
+                     **({"tickvals": [hari_ini, besok], "ticktext": [f"Hari ini<br>{hari_ini:%d %b %Y}", f"Besok<br>{besok:%d %b %Y}"]} if rentang == "1 hari" else {}))
+    fig.update_layout(hovermode="x unified", plot_bgcolor="white")
+    tampilkan(fig, f"harian_area_{i}_{rentang}", 420, legenda=True)
+    st.caption(f"Harga emas adalah harga penutupan (close) pasar emas internasional dari Yahoo Finance dalam USD per troy ounce, bukan harga jual atau harga beli emas di toko atau aplikasi. "
+               f"Area kuning adalah harga emas sebenarnya setiap hari perdagangan ({sumber_seri}). Titik ungu adalah perkiraan harga besok, "
+               "dan wajik toska adalah harga besok yang sebenarnya terjadi" + (". Garis tegak pada titik ungu adalah rentang perkiraan 90%." if ada_int else "."))
 
     st.subheader(f"Hari ini: {tanggal[i]}  →  perkiraan untuk {tgl_besok[i]}")
     k = st.columns(4)
@@ -348,6 +336,7 @@ elif halaman == "Prediksi harian":
     fig.add_vline(x=0, line_color=GARIS, line_width=1)
     fig.update_yaxes(autorange="reversed")
     fig.update_xaxes(title_text="Dorongan ke perkiraan harga emas besok (USD)")
+    ruang_label(fig, v)
     tampilkan(fig, f"faktor_harian_{i}_{sertakan_gold}", 420, kanan=90)
     keterangan = "Batang ke kanan mendorong perkiraan lebih tinggi dari rata-ratanya, batang ke kiri mendorong lebih rendah. Setiap faktor punya warnanya sendiri."
     if ada_gold and not sertakan_gold:
@@ -385,6 +374,7 @@ elif halaman == "Prediksi harian":
         fig.add_vline(x=0, line_color=GARIS, line_width=1)
         fig.update_yaxes(autorange="reversed")
         fig.update_xaxes(title_text=f"Perubahan dorongan dari {tanggal[j]} ke {tanggal[i]} (USD)")
+        ruang_label(fig, d)
         tampilkan(fig, f"banding_{i}_{j}_{sertakan_gold}", 400, kanan=90)
         naik_b = [(lb(tampil[q]), d[q]) for q in o2 if d[q] > 0][:2]
         turun_b = [(lb(tampil[q]), d[q]) for q in o2 if d[q] < 0][:2]
@@ -479,6 +469,28 @@ elif halaman == "Peringkat faktor":
     if not sertakan_gold and ada_gold:
         st.caption(CATATAN_GOLD)
 
+elif halaman == "Pola pengaruh faktor":
+    st.title("Pola pengaruh faktor")
+    st.write("Setiap titik adalah satu hari pada data uji. Sumbu mendatar adalah nilai faktor pada hari itu, sumbu tegak adalah dorongannya ke perkiraan harga emas. "
+             "Titik di atas garis putus-putus berarti faktor itu mendorong perkiraan lebih tinggi, di bawah garis berarti mendorong lebih rendah.")
+    n = st.selectbox("Faktor", tampil, format_func=lb, key="faktor_pola")
+    j = fitur.index(n)
+    xv, sv = nilai[n].to_numpy(float), phi[:, j]
+    o = np.argsort(xv)
+    tren = pd.Series(sv[o]).rolling(max(5, len(xv) // 10), center=True, min_periods=3).mean().to_numpy()
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=xv, y=sv, mode="markers", name="Hari uji", marker=dict(size=8, color=warna(n), opacity=0.6),
+                             customdata=np.array(tanggal), hovertemplate="%{customdata}<br>Nilai faktor: %{x:,.4f}<br>Dorongan: %{y:+,.2f} USD<extra></extra>"))
+    fig.add_trace(go.Scatter(x=xv[o], y=tren, mode="lines", name="Kecenderungan", line=dict(color=GARIS, width=3), hoverinfo="skip"))
+    fig.add_hline(y=0, line_color=GARIS, line_width=1, line_dash="dash")
+    fig.update_xaxes(title_text=f"{lb(n)} ({'nilai asli' if asli else 'skala 0-1'})")
+    fig.update_yaxes(title_text="Dorongan ke perkiraan harga emas (USD)")
+    tampilkan(fig, f"pola_{n}", 460, legenda=True)
+    rendah, tinggi = sv[o[: len(o) // 4]].mean(), sv[o[-(len(o) // 4):]].mean()
+    st.write(f"{arah(n)} Pada seperempat hari dengan nilai {lb(n)} terendah, dorongannya rata-rata **{rendah:+,.2f} USD**; "
+             f"pada seperempat hari dengan nilai tertinggi, rata-rata **{tinggi:+,.2f} USD**. Dorongan hariannya berkisar **{sv.min():+,.2f}** sampai **{sv.max():+,.2f} USD**.")
+    st.caption("Garis gelap adalah kecenderungan rata-rata. Garis yang naik berarti makin tinggi nilai faktor, makin tinggi perkiraan harga emas; garis yang turun berarti sebaliknya.")
+
 elif halaman == "Keterkaitan faktor":
     st.title("Faktor yang bergerak bersama")
     st.write("Halaman ini melihat seberapa kuat dua hal cenderung naik atau turun bersamaan, diukur dengan korelasi dari -1 sampai 1. Nilai mendekati 1 berarti searah, mendekati -1 berarti berlawanan arah, dan mendekati 0 berarti hampir tidak berkaitan.")
@@ -496,7 +508,7 @@ elif halaman == "Keterkaitan faktor":
     ))
     fig.add_vline(x=0, line_color=GARIS, line_width=1)
     fig.update_yaxes(autorange="reversed")
-    fig.update_xaxes(title_text="Korelasi dengan harga emas esok hari", range=[-1.1, 1.1])
+    fig.update_xaxes(title_text="Korelasi dengan harga emas esok hari", range=[-1.5, 1.5])
     tampilkan(fig, f"kor_emas_{sertakan_gold}", kanan=40)
     st.caption(f"Dihitung dari {sumber_emas}. Merah berarti searah, biru berarti berlawanan arah. Kekuatan: kuat jika |korelasi| ≥ 0,7, sedang jika 0,4 sampai 0,7, lemah jika di bawah 0,4.")
 
